@@ -1,7 +1,7 @@
 ---
 scope_type: phase
 related_phases: [3]
-status: pending
+status: decided
 date: 2026-12-21
 scope_description: "Backend foundation for video upload and processing: queue technology, direct-to-storage upload of up to 10GB, object-storage client and key layout, video worker runtime, FFmpeg-based metadata/thumbnail extraction, unique video URL, streaming/download delivery, and the video status lifecycle with failure handling."
 ---
@@ -51,7 +51,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A (BullMQ on Redis)** — it is the queue NestJS documents officially, gives retries/backoff/job-id idempotency without custom plumbing, and keeps heavy job churn out of the PostgreSQL instance that already holds users/channels/videos; the cost is one Redis container (with AOF on), which is exactly the "Message Queue" container the architecture already reserves. Option B is attractive to avoid Redis but its backend is still incomplete in v6.
 
-**Decision:** _[pending]_
+**Decision:** A (BullMQ on Redis)
+**Libraries:** bullmq, @nestjs/bullmq, ioredis
 
 ---
 
@@ -82,7 +83,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A (presigned S3 multipart)** — it is the only option where the API never carries video bytes, it resumes per part, and it uses the storage's native protocol on both MinIO and S3. Parameters to fix with it: maximum file size `10 GiB` (10,737,418,240 bytes) validated at pre-registration; fixed part size `100 MiB` (≤ 103 parts for 10 GiB, well inside the 10,000-part / 5 MiB-minimum S3 limits); presigned part URLs signed on demand with a 1-hour expiry so a resumed upload asks for fresh URLs.
 
-**Decision:** _[pending]_
+**Decision:** A (Presigned S3 multipart, direct to storage)
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 ---
 
@@ -113,7 +115,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — the AWS SDK is the only client that is correct for both MinIO (dev) and S3 (prod) without code changes, a single private bucket with `videos/{videoId}/…` prefixes keeps storage growth and cleanup per video simple, and the internal/public endpoint split is the minimal way to honor the Compose-service-name rule while giving clients signed URLs they can reach.
 
-**Decision:** _[pending]_
+**Decision:** A (AWS SDK v3, single private bucket, internal + public endpoints)
+**Libraries:** @aws-sdk/client-s3, @aws-sdk/s3-request-presigner
 
 ---
 
@@ -144,7 +147,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — the worker shares the `Video` entity, config schema and storage service with the API, so a second entrypoint in the same codebase avoids duplicated domain code while still running as its own container with FFmpeg, as the architecture prescribes.
 
-**Decision:** _[pending]_
+**Decision:** A (Same codebase, separate entrypoint and container)
+**Libraries:** —
 
 ---
 
@@ -175,7 +179,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — only the header and one frame are needed, so reading via range requests avoids moving 10GB, and calling the binaries directly avoids adopting a deprecated wrapper. Parameters: thumbnail taken at 10% of the duration (avoids black intro frames, falls back to `0s` when duration is unknown), JPEG scaled to max width 1280; persisted metadata: `durationSeconds` plus `width`, `height`, `videoCodec`, `audioCodec`, `formatName`, `bitRate`, `sizeBytes`.
 
-**Decision:** _[pending]_
+**Decision:** A (System ffprobe/ffmpeg via execFile over presigned URL)
+**Libraries:** —
 
 ---
 
@@ -206,7 +211,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — gives the short, non-enumerable identifier the project plan asks for without a dependency, and reuses the unique-constraint + retry pattern already established for channel nicknames.
 
-**Decision:** _[pending]_
+**Decision:** A (Random base62 11-char slug + unique index + retry)
+**Libraries:** —
 
 ---
 
@@ -237,7 +243,11 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — progressive playback over range requests satisfies "sem necessidade de download completo" with the storage doing the byte serving, as the C4 diagram prescribes, while the API keeps the access decision. Parameters: presigned playback/download URLs valid for 6 hours; both endpoints are public (`@Public()`) and resolve only videos in status `ready` (others answer `404`); visibility gating is added in Phase 04.
 
-**Decision:** _[pending]_
+**Decision:** A (302 redirect to short-lived presigned GET URL)
+**Libraries:** —
+
+**Revisions:**
+- 2026-12-21 — Backend contract kept as `302` + `Location`; consumption under the inherited strict-BFF model (`next-frontend-config-base/TD-03`) clarified: the Next.js Route Handler calls the stream/download endpoints with `redirect: 'manual'` and relays the `Location` header to the browser, so video bytes never flow through the BFF or the API. Rationale: resolves ICC-1 (phase-03-videos validation) without changing this phase's backend; the relay is implemented by the frontend phase that adds the player/download button (Phases 04/05).
 
 ---
 
@@ -268,7 +278,8 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 **Recommendation:** **Option A** — the upload-completion call is mandatory in the multipart protocol anyway, so using it as the trigger keeps dev and prod identical, and queue retries with a terminal `failed` state (with reason) give automatic recovery from transient errors while keeping failures observable in the database.
 
-**Decision:** _[pending]_
+**Decision:** A (draft → processing → ready | failed, completion-triggered, retries then failed)
+**Libraries:** —
 
 ---
 
@@ -276,11 +287,11 @@ _Versions checked (nestjs-project/package.json + npm registry, 2026-12-21):_ `@n
 
 | ID | Scope | Decision | Recommendation | Choice |
 |----|-------|----------|---------------|--------|
-| TD-01 | Backend | Message Queue Technology | BullMQ on Redis | _[pending]_ |
-| TD-02 | Backend | Upload Strategy for Files up to 10GB | Presigned S3 multipart, direct to storage | _[pending]_ |
-| TD-03 | Backend | Object Storage Client, Key Layout and Endpoints | AWS SDK v3, single private bucket, internal + public endpoints | _[pending]_ |
-| TD-04 | Backend | Video Worker Runtime | Same codebase, separate entrypoint and container | _[pending]_ |
-| TD-05 | Backend | Metadata Extraction and Thumbnail Generation | System ffprobe/ffmpeg via execFile over presigned URL | _[pending]_ |
-| TD-06 | Backend | Unique Video URL Strategy | Random base62 11-char slug + unique index + retry | _[pending]_ |
-| TD-07 | Backend | Streaming and Download Delivery | 302 redirect to short-lived presigned GET URL | _[pending]_ |
-| TD-08 | Backend | Video Status Lifecycle and Failure Handling | draft → processing → ready/failed, completion-triggered, retries then failed | _[pending]_ |
+| TD-01 | Backend | Message Queue Technology | BullMQ on Redis | A (BullMQ on Redis) |
+| TD-02 | Backend | Upload Strategy for Files up to 10GB | Presigned S3 multipart, direct to storage | A (Presigned S3 multipart, direct to storage) |
+| TD-03 | Backend | Object Storage Client, Key Layout and Endpoints | AWS SDK v3, single private bucket, internal + public endpoints | A (AWS SDK v3, single private bucket, internal + public endpoints) |
+| TD-04 | Backend | Video Worker Runtime | Same codebase, separate entrypoint and container | A (Same codebase, separate entrypoint and container) |
+| TD-05 | Backend | Metadata Extraction and Thumbnail Generation | System ffprobe/ffmpeg via execFile over presigned URL | A (System ffprobe/ffmpeg via execFile over presigned URL) |
+| TD-06 | Backend | Unique Video URL Strategy | Random base62 11-char slug + unique index + retry | A (Random base62 11-char slug + unique index + retry) |
+| TD-07 | Backend | Streaming and Download Delivery | 302 redirect to short-lived presigned GET URL | A (302 redirect to short-lived presigned GET URL) |
+| TD-08 | Backend | Video Status Lifecycle and Failure Handling | draft → processing → ready/failed, completion-triggered, retries then failed | A (draft → processing → ready/failed, completion-triggered, retries then failed) |
