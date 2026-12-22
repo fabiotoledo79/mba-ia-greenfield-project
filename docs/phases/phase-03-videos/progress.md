@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 2/12 completed
+**SIs:** 3/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -19,9 +19,11 @@
   - Out of scope (pre-existing): `.env.example` still carries the unquoted `MAIL_FROM="StreamTube" <noreply@streamtube.com>`, which breaks `docker compose` parsing when the file is copied to `.env` (see `nestjs-project/CLAUDE.md` → Environment File Conventions). Suggested follow-up: quote that value.
 
 ### SI-03.3 — Módulo de storage (S3/MinIO)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 7 passing (`storage.module.spec.ts` 1, `storage.service.integration-spec.ts` 6 against the real MinIO)
+- **Observations:** 
+  - Added `src/test/storage-test-config.ts` (test helper): integration tests sign presigned URLs with the internal endpoint, since `localhost:9000` is unreachable from inside the `nestjs-api` container.
+  - Out of scope: `.claude/skills/testing-guide-nestjs-project/SKILL.md` still says "local storage uploads" / "or local adapter" (§2 and §3) — only `references/external-systems.md` was in scope for validation IC-1. Suggested follow-up: align those two lines with the MinIO strategy.
 
 ### SI-03.4 — Entidade Video e migration CreateVideos
 - **Status:** pending
