@@ -37,50 +37,38 @@ How each external system is handled in tests. These strategies were confirmed wi
 
 ---
 
-## Object Storage — Local Filesystem
+## Object Storage — Real MinIO (Docker)
 
-**Strategy:** Local filesystem storage in development and tests. S3 in production.
+**Strategy:** Real S3-compatible storage via the Docker `minio` service in `compose.yaml` (S3 in production). The code always talks the S3 API through `StorageService` (`src/storage/`), so tests exercise the same client, signing and multipart protocol used at runtime — no filesystem adapter, no mocks.
 
-**Approach:**
-- The storage layer should use an abstraction (e.g., `StorageService` interface) that allows switching between local filesystem and S3
-- In tests, use the local filesystem adapter — no mocking needed
-- Use a temporary directory for test uploads: `os.tmpdir()` or a dedicated `test-uploads/` directory
-- Clean up test files in `afterAll`
+**Endpoints inside the Compose network:**
+- `S3_ENDPOINT` (`http://minio:9000`) — server-side calls.
+- `S3_PUBLIC_ENDPOINT` — signs URLs handed to clients. SigV4 signs the host, and tests run inside the `nestjs-api` container where the host-facing endpoint (`localhost:9000`) is unreachable, so tests sign with the internal endpoint.
 
-**Setup pattern:**
+**Setup pattern (integration):**
 ```typescript
-// In test module setup
-{
-  provide: 'STORAGE_CONFIG',
-  useValue: {
-    driver: 'local',
-    basePath: path.join(os.tmpdir(), 'streamtube-test-uploads'),
-  },
-}
+import storageConfig from '../config/storage.config';
+import { storageTestConfig } from '../test/storage-test-config';
+
+const module = await Test.createTestingModule({
+  providers: [
+    StorageService,
+    // publicEndpoint = endpoint, so presigned URLs work from inside the container
+    { provide: storageConfig.KEY, useValue: storageTestConfig() },
+  ],
+}).compile();
+await module.init(); // runs onModuleInit → ensures the bucket exists
 ```
 
-**Integration test:**
-```typescript
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
+For E2E tests that boot `AppModule`, set `process.env.S3_PUBLIC_ENDPOINT = process.env.S3_ENDPOINT` before compiling the module.
 
-describe('StorageService (integration)', () => {
-  const testDir = path.join(os.tmpdir(), 'streamtube-test-uploads');
+**What to assert:**
+- Multipart: `PUT` the bytes on the presigned part URLs with `fetch`, complete the upload, then check `getObjectSize`.
+- Playback: `fetch(url, { headers: { Range: 'bytes=0-99' } })` answers `206`; download URLs carry `Content-Disposition: attachment`.
 
-  afterAll(() => {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it('should upload and retrieve a file', async () => {
-    const buffer = Buffer.from('test content');
-    const key = await storageService.upload(buffer, 'test.txt');
-
-    const retrieved = await storageService.get(key);
-    expect(retrieved.toString()).toBe('test content');
-  });
-});
-```
+**Test isolation:**
+- Write under unique keys (`test/${randomUUID()}/…` or the video id) and delete them in `afterAll`.
+- A test that needs a fresh bucket passes `storageTestConfig({ bucket: 'test-<uuid>' })` and deletes the bucket afterwards.
 
 ---
 

@@ -128,4 +128,42 @@ describe('exportSpec (integration)', () => {
       }
     }
   });
+
+  it('includes the five videos endpoints with summaries', () => {
+    const paths = document.paths as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >;
+    const videoOperations = [
+      { path: '/videos', method: 'post' },
+      { path: '/videos/{id}/upload-parts', method: 'post' },
+      { path: '/videos/{id}/upload-completion', method: 'post' },
+      { path: '/videos/{slug}/stream', method: 'get' },
+      { path: '/videos/{slug}/download', method: 'get' },
+    ];
+
+    for (const { path, method } of videoOperations) {
+      const operation = paths[path]?.[method];
+      expect(operation).toBeDefined();
+      expect((operation?.summary as string).length).toBeGreaterThan(0);
+      expect(operation?.tags).toEqual(['videos']);
+    }
+  });
+
+  it('documents stream/download as public 302 redirects and upload endpoints as protected', () => {
+    const paths = document.paths as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >;
+
+    for (const path of ['/videos/{slug}/stream', '/videos/{slug}/download']) {
+      const operation = paths[path].get;
+      expect(operation.security).toBeUndefined();
+      expect(operation.responses).toHaveProperty('302');
+    }
+    const security = paths['/videos'].post.security as Array<
+      Record<string, unknown>
+    >;
+    expect(security.some((req) => 'access-token' in req)).toBe(true);
+  });
 });

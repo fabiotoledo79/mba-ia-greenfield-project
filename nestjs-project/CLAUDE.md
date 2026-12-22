@@ -13,6 +13,9 @@ docker compose ps   # all services must show status "running"
 Then verify each infrastructure service is actually ready to accept connections — not just running:
 
 - **PostgreSQL:** `docker compose exec db pg_isready -U streamtube` — expect `accepting connections`
+- **Redis (queue):** `docker compose exec redis redis-cli ping` — expect `PONG`
+- **MinIO (object storage):** `docker compose ps minio` — expect `(healthy)` (the image has no shell tools beyond bash; the Compose healthcheck probes `/minio/health/live`)
+- **Video worker:** `docker compose logs video-worker` — expect `Video worker started`
 
 Only start the NestJS dev server (`npm run start:dev`) when the user **explicitly** asks to run the application — never as part of "start the environment".
 
@@ -32,8 +35,14 @@ docker compose exec nestjs-api npm run start:dev
 ```
 
 Services:
-- `nestjs-api` — NestJS API, port `3000`
+- `nestjs-api` — NestJS API, port `3000` (image `Dockerfile.dev`, includes FFmpeg)
+- `video-worker` — video processing worker (`npm run start:worker`, same image and volume as `nestjs-api`); consumes the `video-processing` BullMQ queue
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `redis` — Redis 7 with AOF (`--appendonly yes`), port `6379`; BullMQ queue backend
+- `minio` — MinIO (`cgr.dev/chainguard/minio`), S3 API on port `9000`, console on `9001`; credentials from `S3_ACCESS_KEY`/`S3_SECRET_KEY`; the bucket `S3_BUCKET` is created by the app on startup
+- `mailpit` — SMTP capture, ports `1025`/`8025`
+
+`video-worker` starts with `docker compose up -d` (it is not an infrastructure-only service and does not serve HTTP). It needs `node_modules` installed (`docker compose exec nestjs-api npm install`); until then it restarts (`restart: unless-stopped`).
 
 All verification and teardown commands run on the **host machine**:
 
@@ -46,6 +55,7 @@ docker compose exec db pg_isready -U streamtube
 
 # Check container logs
 docker compose logs nestjs-api
+docker compose logs video-worker
 docker compose logs db
 
 # Tear down the entire environment
@@ -62,6 +72,7 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker                     # Video worker (runs in the video-worker container)
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -92,6 +103,8 @@ docker compose exec nestjs-api npm run test:e2e   # already configured
 ```
 
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
+
+Video tests use the real `minio` and `redis` services. Presigned URLs in tests are signed with the internal endpoint (`src/test/storage-test-config.ts`; e2e sets `S3_PUBLIC_ENDPOINT = S3_ENDPOINT`), and BullMQ test queues use the key prefix `bull-test` (`src/test/queue-test-config.ts`), so the running `video-worker` (default prefix `bull`) never consumes test jobs. The sample video fixture lives in `test/fixtures/sample.mp4`.
 
 During active development, run only the tests related to the file being changed (`npm test -- path/to/file.spec.ts`). Before declaring a task done, run the full suite — see the global `CLAUDE.md` → "Definition of Done (Technical)".
 
