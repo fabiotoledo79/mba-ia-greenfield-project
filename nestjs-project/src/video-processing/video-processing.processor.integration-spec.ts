@@ -12,7 +12,10 @@ import { StorageService } from '../storage/storage.service';
 import { cleanAllTables } from '../test/create-test-data-source';
 import { TEST_QUEUE_PREFIX } from '../test/queue-test-config';
 import { storageTestConfig } from '../test/storage-test-config';
-import { createProcessingVideo } from '../test/video-processing-fixtures';
+import {
+  createProcessingVideo,
+  deleteStoredVideoObjects,
+} from '../test/video-processing-fixtures';
 import { createChannelOwner } from '../test/videos-test-fixtures';
 import { Video, VideoStatus } from '../videos/entities/video.entity';
 import {
@@ -61,10 +64,12 @@ describe('Video processing queue → worker (integration)', () => {
   });
 
   afterAll(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await module.close();
   });
 
   beforeEach(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await cleanAllTables(dataSource);
     await queue.obliterate({ force: true });
   });

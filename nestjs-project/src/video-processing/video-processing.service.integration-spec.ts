@@ -12,7 +12,10 @@ import {
   createTestDataSource,
 } from '../test/create-test-data-source';
 import { storageTestConfig } from '../test/storage-test-config';
-import { createProcessingVideo } from '../test/video-processing-fixtures';
+import {
+  createProcessingVideo,
+  deleteStoredVideoObjects,
+} from '../test/video-processing-fixtures';
 import {
   createChannelOwner,
   type ChannelOwner,
@@ -53,10 +56,12 @@ describe('VideoProcessingService (integration, DB + MinIO + FFmpeg)', () => {
   });
 
   afterAll(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await module.close();
   });
 
   beforeEach(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await cleanAllTables(dataSource);
     owner = await createChannelOwner(dataSource);
   });

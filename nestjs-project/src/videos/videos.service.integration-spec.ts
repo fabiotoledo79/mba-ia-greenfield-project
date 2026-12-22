@@ -27,6 +27,10 @@ import {
 import { queueTestOptions } from '../test/queue-test-config';
 import { storageTestConfig } from '../test/storage-test-config';
 import {
+  createProcessingVideo,
+  deleteStoredVideoObjects,
+} from '../test/video-processing-fixtures';
+import {
   createChannelOwner,
   createUserWithoutChannel,
   type ChannelOwner,
@@ -84,11 +88,13 @@ describe('VideosService (integration)', () => {
   });
 
   afterAll(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await module.close();
   });
 
   beforeEach(async () => {
     jest.restoreAllMocks();
+    await deleteStoredVideoObjects(dataSource, storage);
     await cleanAllTables(dataSource);
     await queue.obliterate({ force: true });
     owner = await createChannelOwner(dataSource);
@@ -316,5 +322,53 @@ describe('VideosService (integration)', () => {
       expect(retried.status).toBe(VideoStatus.PROCESSING);
       expect(await queue.getJob(created.id)).toBeDefined();
     });
+  });
+
+  describe('getPlaybackUrl', () => {
+    async function readyVideo(): Promise<Video> {
+      const video = await createProcessingVideo(dataSource, storage, owner);
+      await videoRepository.update(video.id, { status: VideoStatus.READY });
+      return video;
+    }
+
+    it('should sign a playback URL that serves byte ranges of a ready video', async () => {
+      const video = await readyVideo();
+
+      const url = await service.getPlaybackUrl(video.slug, 'inline');
+
+      const response = await fetch(url, { headers: { Range: 'bytes=0-9' } });
+      expect(response.status).toBe(206);
+      expect(response.headers.get('content-type')).toBe('video/mp4');
+      await storage.deleteObject(video.storage_key);
+    });
+
+    it('should sign a download URL answered as an attachment with the original file name', async () => {
+      const video = await readyVideo();
+
+      const url = await service.getPlaybackUrl(video.slug, 'attachment');
+
+      const response = await fetch(url, { headers: { Range: 'bytes=0-0' } });
+      expect(response.headers.get('content-disposition')).toContain(
+        'attachment; filename="sample.mp4"',
+      );
+      await storage.deleteObject(video.storage_key);
+    });
+
+    it.each([VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.FAILED])(
+      'should throw VideoNotFoundException for a %s video',
+      async (status) => {
+        const video = await createProcessingVideo(
+          dataSource,
+          storage,
+          owner,
+          null,
+        );
+        await videoRepository.update(video.id, { status });
+
+        await expect(
+          service.getPlaybackUrl(video.slug, 'inline'),
+        ).rejects.toBeInstanceOf(VideoNotFoundException);
+      },
+    );
   });
 });

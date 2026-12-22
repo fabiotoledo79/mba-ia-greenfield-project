@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
+  Redirect,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -17,6 +19,7 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
@@ -37,6 +40,11 @@ const VIDEO_SUMMARY_PROPERTIES = {
 };
 
 const ERROR_SCHEMA = { $ref: getSchemaPath(ApiErrorEnvelope) };
+
+interface PlaybackRedirect {
+  url: string;
+  statusCode: HttpStatus.FOUND;
+}
 
 @ApiTags('videos')
 @SkipThrottle()
@@ -201,5 +209,54 @@ export class VideosController {
     @Body() dto: CompleteUploadDto,
   ): Promise<VideoSummary> {
     return this.videosService.completeUpload(user.sub, id, dto.parts);
+  }
+
+  @Public()
+  @Get(':slug/stream')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Stream a video',
+    description:
+      'Redirects (302) to a short-lived presigned URL of the video file in the object storage, which serves HTTP range requests (206 Partial Content) for progressive playback. ' +
+      'Only `ready` videos resolve. A BFF must call it with `redirect: "manual"` and relay the `Location` header.',
+  })
+  @ApiResponse({
+    status: 302,
+    description: 'Redirect to the presigned playback URL (Location header)',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Unknown slug or video not ready (VIDEO_NOT_FOUND)',
+    schema: ERROR_SCHEMA,
+  })
+  async stream(@Param('slug') slug: string): Promise<PlaybackRedirect> {
+    return {
+      url: await this.videosService.getPlaybackUrl(slug, 'inline'),
+      statusCode: HttpStatus.FOUND,
+    };
+  }
+
+  @Public()
+  @Get(':slug/download')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Download a video',
+    description:
+      'Redirects (302) to a short-lived presigned URL that downloads the original file as an attachment. Only `ready` videos resolve.',
+  })
+  @ApiResponse({
+    status: 302,
+    description: 'Redirect to the presigned download URL (Location header)',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Unknown slug or video not ready (VIDEO_NOT_FOUND)',
+    schema: ERROR_SCHEMA,
+  })
+  async download(@Param('slug') slug: string): Promise<PlaybackRedirect> {
+    return {
+      url: await this.videosService.getPlaybackUrl(slug, 'attachment'),
+      statusCode: HttpStatus.FOUND,
+    };
   }
 }

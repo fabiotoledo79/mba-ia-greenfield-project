@@ -43,6 +43,14 @@ import type {
   VideoSummary,
 } from './videos.types';
 
+export type PlaybackDisposition = 'inline' | 'attachment';
+
+/** `Content-Disposition` with an ASCII fallback name plus the RFC 5987 UTF-8 name. */
+function attachmentDisposition(fileName: string): string {
+  const asciiName = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  return `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+}
+
 @Injectable()
 export class VideosService {
   constructor(
@@ -124,6 +132,32 @@ export class VideosService {
       })),
     );
     return { parts, expiresIn: this.storage.uploadPartUrlExpirationSeconds };
+  }
+
+  /**
+   * Presigned URL for playback (`inline`) or download (`attachment`) of a
+   * `ready` video. The storage serves the bytes, including range requests (206).
+   */
+  async getPlaybackUrl(
+    slug: string,
+    disposition: PlaybackDisposition,
+  ): Promise<string> {
+    const video = await this.videoRepository.findOneBy({
+      slug,
+      status: VideoStatus.READY,
+    });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+    return this.storageService.presignGetObject(video.storage_key, {
+      public: true,
+      expiresIn: this.storage.playbackUrlExpirationSeconds,
+      contentType: video.content_type,
+      contentDisposition:
+        disposition === 'attachment'
+          ? attachmentDisposition(video.original_file_name)
+          : undefined,
+    });
   }
 
   /**

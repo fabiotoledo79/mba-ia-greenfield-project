@@ -13,6 +13,11 @@ import { ValidationExceptionFilter } from '../src/common/filters/validation-exce
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import { queueTestOptions } from '../src/test/queue-test-config';
 import {
+  createProcessingVideo,
+  deleteStoredVideoObjects,
+} from '../src/test/video-processing-fixtures';
+import { StorageService } from '../src/storage/storage.service';
+import {
   createChannelOwner,
   createUserWithoutChannel,
   type ChannelOwner,
@@ -31,6 +36,7 @@ describe('Videos (e2e)', () => {
   let owner: ChannelOwner;
   let ownerToken: string;
   let queue: Queue;
+  let storage: StorageService;
 
   beforeAll(async () => {
     // Tests run inside the Compose network: sign URLs for the internal MinIO host.
@@ -62,13 +68,16 @@ describe('Videos (e2e)', () => {
     videoRepository = dataSource.getRepository(Video);
     jwtService = moduleFixture.get(JwtService);
     queue = moduleFixture.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
+    storage = moduleFixture.get(StorageService);
   });
 
   afterAll(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await app.close();
   });
 
   beforeEach(async () => {
+    await deleteStoredVideoObjects(dataSource, storage);
     await cleanAllTables(dataSource);
     await queue.obliterate({ force: true });
     owner = await createChannelOwner(dataSource);
@@ -351,6 +360,76 @@ describe('Videos (e2e)', () => {
 
       expect(response.status).toBe(403);
       expect(response.body.error).toBe('VIDEO_ACCESS_DENIED');
+    });
+  });
+
+  describe('GET /videos/:slug/stream and /download', () => {
+    async function videoWithStatus(status: VideoStatus): Promise<Video> {
+      const video = await createProcessingVideo(dataSource, storage, owner);
+      await videoRepository.update(video.id, { status });
+      return video;
+    }
+
+    it('should redirect anonymously (302) to a URL that serves 206 Partial Content', async () => {
+      const video = await videoWithStatus(VideoStatus.READY);
+
+      const response = await request(app.getHttpServer()).get(
+        `/videos/${video.slug}/stream`,
+      );
+
+      expect(response.status).toBe(302);
+      expect(response.headers.location).toContain(video.storage_key);
+      const ranged = await fetch(response.headers.location, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+      expect(ranged.status).toBe(206);
+      expect(ranged.headers.get('content-type')).toBe('video/mp4');
+      expect((await ranged.arrayBuffer()).byteLength).toBe(1024);
+    });
+
+    it('should redirect the download to a URL answered as an attachment', async () => {
+      const video = await videoWithStatus(VideoStatus.READY);
+
+      const response = await request(app.getHttpServer()).get(
+        `/videos/${video.slug}/download`,
+      );
+
+      expect(response.status).toBe(302);
+      const file = await fetch(response.headers.location);
+      expect(file.status).toBe(200);
+      expect(file.headers.get('content-disposition')).toContain(
+        'attachment; filename="sample.mp4"',
+      );
+      expect((await file.arrayBuffer()).byteLength).toBe(
+        video.file_size_bytes,
+      );
+    });
+
+    it.each([VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.FAILED])(
+      'should return 404 VIDEO_NOT_FOUND for a %s video',
+      async (status) => {
+        const video = await videoWithStatus(status);
+
+        const stream = await request(app.getHttpServer()).get(
+          `/videos/${video.slug}/stream`,
+        );
+        const download = await request(app.getHttpServer()).get(
+          `/videos/${video.slug}/download`,
+        );
+
+        expect(stream.status).toBe(404);
+        expect(stream.body.error).toBe('VIDEO_NOT_FOUND');
+        expect(download.status).toBe(404);
+      },
+    );
+
+    it('should return 404 VIDEO_NOT_FOUND for an unknown slug', async () => {
+      const response = await request(app.getHttpServer()).get(
+        '/videos/XXXXXXXXXXX/stream',
+      );
+
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBe('VIDEO_NOT_FOUND');
     });
   });
 });

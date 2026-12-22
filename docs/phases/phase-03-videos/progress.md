@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 10/12 completed
+**SIs:** 11/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -81,9 +81,12 @@
   - Processor failures are logged and rethrown so BullMQ applies retries/backoff (catch-log-rethrow, per `.claude/rules/nestjs-services.md` background-task guidance).
 
 ### SI-03.11 — Streaming e download (GET /videos/:slug/stream e /download)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 11 new passing (`videos.service.integration-spec.ts` +5 → 18, `test/videos.e2e-spec.ts` +6 → 24); full suites: unit/integration 211/211, e2e 76/76
+- **Observations:** 
+  - `Content-Disposition` for downloads is `attachment; filename="<ascii fallback>"; filename*=UTF-8''<encoded>` so non-ASCII file names still download with their name; the ASCII part matches the plan's `attachment; filename="{fileName}"`.
+  - The endpoints use `@Redirect()` with a dynamic `{ url, statusCode: 302 }` return, which keeps the controller free of `@Res()`.
+  - Added `deleteStoredVideoObjects` (`src/test/video-processing-fixtures.ts`): video specs now delete each video's original/thumbnail from MinIO before wiping tables, so test runs don't pile objects up in the dev bucket.
 
 ### SI-03.12 — Contrato OpenAPI e documentação do módulo de vídeos
 - **Status:** pending

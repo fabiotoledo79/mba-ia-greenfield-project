@@ -37,3 +37,17 @@ export async function createProcessingVideo(
     upload_id: null,
   });
 }
+
+/** Removes the stored original/thumbnail of every video row (call before `cleanAllTables`). */
+export async function deleteStoredVideoObjects(
+  dataSource: DataSource,
+  storage: StorageService,
+): Promise<void> {
+  const videos = await dataSource.getRepository(Video).find();
+  await Promise.all(
+    videos.flatMap((video) => [
+      storage.deleteObject(video.storage_key),
+      storage.deleteObject(VIDEO_STORAGE_KEYS.thumbnail(video.id)),
+    ]),
+  );
+}
