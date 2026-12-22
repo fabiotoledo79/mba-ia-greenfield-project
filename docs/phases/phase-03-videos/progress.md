@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 3/12 completed
+**SIs:** 4/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -26,9 +26,13 @@
   - Out of scope: `.claude/skills/testing-guide-nestjs-project/SKILL.md` still says "local storage uploads" / "or local adapter" (§2 and §3) — only `references/external-systems.md` was in scope for validation IC-1. Suggested follow-up: align those two lines with the MinIO strategy.
 
 ### SI-03.4 — Entidade Video e migration CreateVideos
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 11 passing in SI files (`video.entity.integration-spec.ts` 6, `migrations.integration-spec.ts` 3) + 2 existing; full unit/integration suite 162/162 (run twice, repeatable)
+- **Observations:** 
+  - Added the inverse side `Channel.videos` (`@OneToMany`) per `.claude/rules/nestjs-entities.md` ("always define both sides"). Consequence: every test DataSource listing `Channel` must also list `Video`; added `Video` to the `ALL_ENTITIES` arrays of 10 existing specs (auth, users, channels).
+  - Created a minimal `VideosModule` (`TypeOrmModule.forFeature([Video])`) registered in `AppModule` here instead of in SI-03.6: with `autoLoadEntities`, booting `AppModule` failed with "Entity metadata for Channel#videos was not found" until `Video` was registered by its owning module.
+  - `migrations.integration-spec.ts`: the reset now also drops enum types (fixes the pre-existing "type verification_tokens_type_enum already exists" failure) and drops tables sequentially (the parallel `Promise.all` deadlocked once `videos` joined the FK chain).
+  - Migration generated via CLI (`npm run migration:generate`) and formatted with Prettier; content unchanged.
 
 ### SI-03.5 — Geração de slug e exceções de domínio de vídeos
 - **Status:** pending
