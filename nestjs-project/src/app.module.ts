@@ -1,6 +1,6 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigType } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -14,6 +14,7 @@ import storageConfig from './config/storage.config';
 import swaggerConfig from './config/swagger.config';
 import { bullmqProducerOptions } from './config/bullmq-options.factory';
 import { envValidationSchema } from './config/env.validation';
+import { typeOrmOptions } from './database/typeorm-options.factory';
 import { VideosModule } from './videos/videos.module';
 
 @Module({
@@ -35,16 +36,7 @@ import { VideosModule } from './videos/videos.module';
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [databaseConfig.KEY],
-      useFactory: (dbConfig: ConfigType<typeof databaseConfig>) => ({
-        type: 'postgres',
-        host: dbConfig.host,
-        port: dbConfig.port,
-        username: dbConfig.username,
-        password: dbConfig.password,
-        database: dbConfig.name,
-        autoLoadEntities: true,
-        synchronize: false,
-      }),
+      useFactory: typeOrmOptions,
     }),
     BullModule.forRootAsync({
       inject: [queueConfig.KEY],

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 9/12 completed
+**SIs:** 10/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -72,9 +72,13 @@
   - `NotAVideoError` is raised when ffprobe reports "Invalid data found when processing input" or when there is no video stream; other ffprobe/ffmpeg failures (e.g. network) propagate so BullMQ can retry them.
 
 ### SI-03.10 — Video worker: consumo da fila e transição para ready/failed
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 16 passing (`worker.module.spec.ts` 1, `video-processing.processor.spec.ts` 5, `video-processing.service.integration-spec.ts` 5, `video-processing.processor.integration-spec.ts` 1 + earlier ffmpeg 4); full unit/integration suite 206/206
+- **Observations:** 
+  - Live check against the Compose stack: a `process-video` job on the default prefix for a seeded `processing` video was consumed by the `video-worker` container, and the video reached `ready` (duration 2 s, `videos/{id}/thumbnail.jpg` 21.7 KB in MinIO). Test rows/objects were removed afterwards.
+  - `WorkerModule` imports `UsersModule` (which brings `ChannelsModule`) so the `User`/`Channel` metadata that `Video` relates to is registered by the owning modules; without it TypeORM fails to build the `Video#channel` relation.
+  - Added test fixture `src/test/video-processing-fixtures.ts`. A "transient" failure is simulated with a `processing` video whose original object is missing (ffprobe gets a 404, which is retryable).
+  - Processor failures are logged and rethrown so BullMQ applies retries/backoff (catch-log-rethrow, per `.claude/rules/nestjs-services.md` background-task guidance).
 
 ### SI-03.11 — Streaming e download (GET /videos/:slug/stream e /download)
 - **Status:** pending
