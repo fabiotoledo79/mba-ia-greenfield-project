@@ -1,6 +1,6 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
+**Status:** completed
 **SIs:** 12/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
@@ -95,3 +95,17 @@
   - Regenerated `nestjs-project/openapi.json` (+5 `/videos` paths, `CreateVideoDto`/`SignUploadPartsDto`/`CompleteUploadDto` schemas).
   - Out of scope (pre-existing): `npm run openapi:export` runs through ts-node, where the `@nestjs/swagger` CLI plugin's AST transformer doesn't run (`src/metadata.ts` is a stub), so request DTO schemas are exported with empty `properties`. This already applied to every auth DTO in the committed `openapi.json` before this phase. Suggested follow-up: generate plugin metadata (`PluginMetadataGenerator`) or export from the `nest build` output.
   - Updated the root `CLAUDE.md` (Message Queue = Redis + BullMQ; new "Videos (Phase 03)" section) and `nestjs-project/CLAUDE.md` (services `video-worker`/`redis`/`minio`, readiness checks, `start:worker`, FFmpeg in the image, test isolation for MinIO/Redis).
+
+## Final verification
+
+Run on `feature/phase-03-videos` after merging `dev` (which now includes `bugfix/lint-baseline`), against a freshly migrated database and the running Compose stack (`db`, `redis`, `minio`, `mailpit`, `video-worker`):
+
+- `npx tsc --noEmit` → exit 0
+- `npm run lint` → exit 0 (0 errors, 23 pre-existing warnings from rules configured as `warn`)
+- `npm test -- --runInBand` → 35 suites, 213/213 passing
+- `npm run test:e2e` → 4 suites, 76/76 passing
+
+**Observations:**
+- `npm run lint` already failed on `dev` with 150 errors before this phase. Per the scope rules they were fixed on a separate branch, `bugfix/lint-baseline`, merged into `dev` and then into this branch. Phase 03 code was made lint-clean in its own commits.
+- `dev`'s `migrations.integration-spec.ts` fails whenever the database is already migrated: it drops the tables but not the `verification_tokens_type_enum` type. This branch's version of the spec drops the tables one after another and then the enum types (SI-03.4), so the bug goes away when this branch merges into `dev`.
+- Out-of-scope follow-ups recorded above: unquoted `MAIL_FROM` in `.env.example`, the testing-guide SKILL.md still mentions a "local adapter" for storage, `ChannelsService` could reuse `src/common/database/pg-errors.ts`, and the OpenAPI export has empty request-DTO schemas.
