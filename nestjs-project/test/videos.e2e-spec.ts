@@ -25,6 +25,31 @@ import {
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 import { VIDEO_PROCESSING_QUEUE } from '../src/videos/video-processing.constants';
 
+interface ErrorBody {
+  error: string;
+}
+
+interface VideoBody {
+  id: string;
+  slug: string;
+  title: string;
+  status: string;
+}
+
+interface SignedPartsBody {
+  parts: { partNumber: number; url: string }[];
+  expiresIn: number;
+}
+
+/** supertest types `body` as `any`; narrow it once per assertion. */
+function bodyOf<T>(response: request.Response): T {
+  return response.body as T;
+}
+
+function locationOf(response: request.Response): string {
+  return response.headers.location;
+}
+
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
 
@@ -110,15 +135,18 @@ describe('Videos (e2e)', () => {
       const response = await createDraft();
 
       expect(response.status).toBe(201);
-      expect(response.body).toEqual({
-        id: expect.any(String),
-        slug: expect.stringMatching(/^[0-9A-Za-z]{11}$/),
+      const body = bodyOf<VideoBody & { upload: unknown }>(response);
+      expect(Object.keys(body).sort()).toEqual(
+        ['id', 'slug', 'status', 'title', 'upload'].sort(),
+      );
+      expect(body.slug).toMatch(/^[0-9A-Za-z]{11}$/);
+      expect(body).toMatchObject({
         title: 'My trip',
         status: 'draft',
         upload: { partSize: 104857600, partCount: 3 },
       });
       const video = await videoRepository.findOneByOrFail({
-        id: response.body.id,
+        id: bodyOf<VideoBody>(response).id,
       });
       expect(video.status).toBe(VideoStatus.DRAFT);
       expect(video.channel_id).toBe(owner.channel.id);
@@ -132,7 +160,7 @@ describe('Videos (e2e)', () => {
       });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
 
     it('should reject a non-video content type with VALIDATION_ERROR', async () => {
@@ -142,7 +170,7 @@ describe('Videos (e2e)', () => {
       });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
 
     it('should reject unknown properties with VALIDATION_ERROR', async () => {
@@ -152,7 +180,7 @@ describe('Videos (e2e)', () => {
       });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
 
     it('should return 401 without an access token', async () => {
@@ -169,7 +197,7 @@ describe('Videos (e2e)', () => {
       const response = await createDraft(tokenFor(user.id, user.email));
 
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe('CHANNEL_NOT_FOUND');
+      expect(bodyOf<ErrorBody>(response).error).toBe('CHANNEL_NOT_FOUND');
     });
   });
 
@@ -186,17 +214,16 @@ describe('Videos (e2e)', () => {
     }
 
     it('should return presigned URLs that accept a direct PUT and return an ETag', async () => {
-      const draft = (await createDraft()).body;
+      const draft = bodyOf<VideoBody>(await createDraft());
 
       const response = await signParts(draft.id, { partNumbers: [1, 2] });
 
       expect(response.status).toBe(200);
-      expect(response.body.expiresIn).toBe(3600);
-      expect(response.body.parts).toEqual([
-        { partNumber: 1, url: expect.any(String) },
-        { partNumber: 2, url: expect.any(String) },
-      ]);
-      const put = await fetch(response.body.parts[0].url, {
+      expect(bodyOf<SignedPartsBody>(response).expiresIn).toBe(3600);
+      const { parts } = bodyOf<SignedPartsBody>(response);
+      expect(parts.map((part) => part.partNumber)).toEqual([1, 2]);
+      expect(parts.every((part) => part.url.startsWith('http'))).toBe(true);
+      const put = await fetch(bodyOf<SignedPartsBody>(response).parts[0].url, {
         method: 'PUT',
         body: new Uint8Array(64),
       });
@@ -205,7 +232,7 @@ describe('Videos (e2e)', () => {
     });
 
     it('should return 403 VIDEO_ACCESS_DENIED for another user', async () => {
-      const draft = (await createDraft()).body;
+      const draft = bodyOf<VideoBody>(await createDraft());
       const other = await createChannelOwner(dataSource);
 
       const response = await signParts(
@@ -215,39 +242,39 @@ describe('Videos (e2e)', () => {
       );
 
       expect(response.status).toBe(403);
-      expect(response.body.error).toBe('VIDEO_ACCESS_DENIED');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VIDEO_ACCESS_DENIED');
     });
 
     it('should return 400 INVALID_PART_NUMBER above the part count', async () => {
-      const draft = (await createDraft()).body;
+      const draft = bodyOf<VideoBody>(await createDraft());
 
       const response = await signParts(draft.id, { partNumbers: [4] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('INVALID_PART_NUMBER');
+      expect(bodyOf<ErrorBody>(response).error).toBe('INVALID_PART_NUMBER');
     });
 
     it('should return 404 VIDEO_NOT_FOUND for an unknown id', async () => {
       const response = await signParts(randomUUID(), { partNumbers: [1] });
 
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe('VIDEO_NOT_FOUND');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VIDEO_NOT_FOUND');
     });
 
     it('should return 400 VALIDATION_ERROR for an empty partNumbers list', async () => {
-      const draft = (await createDraft()).body;
+      const draft = bodyOf<VideoBody>(await createDraft());
 
       const response = await signParts(draft.id, { partNumbers: [] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
 
     it('should return 400 VALIDATION_ERROR for a non-UUID id', async () => {
       const response = await signParts('not-a-uuid', { partNumbers: [1] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
   });
 
@@ -258,14 +285,14 @@ describe('Videos (e2e)', () => {
       bytes = FILE_SIZE,
       declared = FILE_SIZE,
     ): Promise<{ id: string; parts: { partNumber: number; etag: string }[] }> {
-      const draft = (
-        await createDraft(ownerToken, { ...validBody, fileSize: declared })
-      ).body;
+      const draft = bodyOf<VideoBody>(
+        await createDraft(ownerToken, { ...validBody, fileSize: declared }),
+      );
       const signed = await request(app.getHttpServer())
         .post(`/videos/${draft.id}/upload-parts`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ partNumbers: [1] });
-      const put = await fetch(signed.body.parts[0].url, {
+      const put = await fetch(bodyOf<SignedPartsBody>(signed).parts[0].url, {
         method: 'PUT',
         body: new Uint8Array(bytes),
       });
@@ -291,12 +318,13 @@ describe('Videos (e2e)', () => {
       const response = await complete(id, { parts });
 
       expect(response.status).toBe(200);
-      expect(response.body).toEqual({
+      const body = bodyOf<VideoBody>(response);
+      expect(body).toMatchObject({
         id,
-        slug: expect.any(String),
         title: 'My trip',
         status: 'processing',
       });
+      expect(body.slug).toMatch(/^[0-9A-Za-z]{11}$/);
       const video = await videoRepository.findOneByOrFail({ id });
       expect(video.status).toBe(VideoStatus.PROCESSING);
       const job = await queue.getJob(id);
@@ -311,7 +339,9 @@ describe('Videos (e2e)', () => {
       const response = await complete(id, { parts });
 
       expect(response.status).toBe(409);
-      expect(response.body.error).toBe('VIDEO_UPLOAD_NOT_IN_PROGRESS');
+      expect(bodyOf<ErrorBody>(response).error).toBe(
+        'VIDEO_UPLOAD_NOT_IN_PROGRESS',
+      );
       expect(await queue.getJobCountByTypes('waiting', 'delayed')).toBe(1);
     });
 
@@ -321,7 +351,7 @@ describe('Videos (e2e)', () => {
       const response = await complete(id, { parts });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('UPLOAD_SIZE_MISMATCH');
+      expect(bodyOf<ErrorBody>(response).error).toBe('UPLOAD_SIZE_MISMATCH');
       const video = await videoRepository.findOneByOrFail({ id });
       expect(video.status).toBe(VideoStatus.FAILED);
       expect(video.failure_reason).toEqual(expect.any(String));
@@ -335,7 +365,7 @@ describe('Videos (e2e)', () => {
       });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('UPLOAD_INCOMPLETE');
+      expect(bodyOf<ErrorBody>(response).error).toBe('UPLOAD_INCOMPLETE');
       const video = await videoRepository.findOneByOrFail({ id });
       expect(video.status).toBe(VideoStatus.DRAFT);
     });
@@ -346,7 +376,7 @@ describe('Videos (e2e)', () => {
       const response = await complete(id, { parts: [{ partNumber: 1 }] });
 
       expect(response.status).toBe(400);
-      expect(response.body.error).toBe('VALIDATION_ERROR');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VALIDATION_ERROR');
     });
 
     it('should return 403 VIDEO_ACCESS_DENIED for another user', async () => {
@@ -355,11 +385,14 @@ describe('Videos (e2e)', () => {
 
       const response = await request(app.getHttpServer())
         .post(`/videos/${id}/upload-completion`)
-        .set('Authorization', `Bearer ${tokenFor(other.user.id, other.user.email)}`)
+        .set(
+          'Authorization',
+          `Bearer ${tokenFor(other.user.id, other.user.email)}`,
+        )
         .send({ parts });
 
       expect(response.status).toBe(403);
-      expect(response.body.error).toBe('VIDEO_ACCESS_DENIED');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VIDEO_ACCESS_DENIED');
     });
   });
 
@@ -378,8 +411,8 @@ describe('Videos (e2e)', () => {
       );
 
       expect(response.status).toBe(302);
-      expect(response.headers.location).toContain(video.storage_key);
-      const ranged = await fetch(response.headers.location, {
+      expect(locationOf(response)).toContain(video.storage_key);
+      const ranged = await fetch(locationOf(response), {
         headers: { Range: 'bytes=0-1023' },
       });
       expect(ranged.status).toBe(206);
@@ -395,14 +428,12 @@ describe('Videos (e2e)', () => {
       );
 
       expect(response.status).toBe(302);
-      const file = await fetch(response.headers.location);
+      const file = await fetch(locationOf(response));
       expect(file.status).toBe(200);
       expect(file.headers.get('content-disposition')).toContain(
         'attachment; filename="sample.mp4"',
       );
-      expect((await file.arrayBuffer()).byteLength).toBe(
-        video.file_size_bytes,
-      );
+      expect((await file.arrayBuffer()).byteLength).toBe(video.file_size_bytes);
     });
 
     it.each([VideoStatus.DRAFT, VideoStatus.PROCESSING, VideoStatus.FAILED])(
@@ -418,7 +449,7 @@ describe('Videos (e2e)', () => {
         );
 
         expect(stream.status).toBe(404);
-        expect(stream.body.error).toBe('VIDEO_NOT_FOUND');
+        expect(bodyOf<ErrorBody>(stream).error).toBe('VIDEO_NOT_FOUND');
         expect(download.status).toBe(404);
       },
     );
@@ -429,7 +460,7 @@ describe('Videos (e2e)', () => {
       );
 
       expect(response.status).toBe(404);
-      expect(response.body.error).toBe('VIDEO_NOT_FOUND');
+      expect(bodyOf<ErrorBody>(response).error).toBe('VIDEO_NOT_FOUND');
     });
   });
 });
