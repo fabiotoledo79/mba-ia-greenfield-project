@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/12 completed
+**SIs:** 9/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -64,9 +64,12 @@
   - Tests use the BullMQ key prefix `bull-test` (`src/test/queue-test-config.ts`; e2e overrides `getSharedConfigToken()`), so the `video-worker` container (default prefix `bull`) never picks up test jobs.
 
 ### SI-03.9 — Extração de metadados e thumbnail com FFmpeg
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 4 passing (`ffmpeg.service.integration-spec.ts`: real ffprobe/ffmpeg reading the fixture from MinIO through a presigned URL)
+- **Observations:** 
+  - Fixture `test/fixtures/sample.mp4` (29.9 KB, 2 s, 1920x1080 H.264 + AAC, generated with `ffmpeg -f lavfi testsrc + sine`): the 1080p size lets the test check the 1280px thumbnail cap.
+  - The thumbnail is written to stdout with `-f image2pipe -c:v mjpeg pipe:1` (the plan's `-f image2` pointed at `pipe:1`; same JPEG output).
+  - `NotAVideoError` is raised when ffprobe reports "Invalid data found when processing input" or when there is no video stream; other ffprobe/ffmpeg failures (e.g. network) propagate so BullMQ can retry them.
 
 ### SI-03.10 — Video worker: consumo da fila e transição para ready/failed
 - **Status:** pending
