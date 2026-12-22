@@ -69,7 +69,10 @@ export class VideosService {
    * Pre-registers the video as `draft` and opens the multipart upload in the
    * object storage. The client then uploads the bytes straight to the storage.
    */
-  async createDraft(userId: string, dto: CreateVideoDto): Promise<CreatedVideo> {
+  async createDraft(
+    userId: string,
+    dto: CreateVideoDto,
+  ): Promise<CreatedVideo> {
     const channel = await this.channelsService.findByUserId(userId);
     if (!channel) {
       throw new ChannelNotFoundException();
@@ -246,7 +249,10 @@ export class VideosService {
     throw new UploadSizeMismatchException();
   }
 
-  private async findOwnedDraft(userId: string, videoId: string): Promise<Video> {
+  private async findOwnedDraft(
+    userId: string,
+    videoId: string,
+  ): Promise<Video> {
     const video = await this.videoRepository.findOne({
       where: { id: videoId },
       relations: { channel: true },

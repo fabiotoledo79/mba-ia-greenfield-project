@@ -63,11 +63,7 @@ export class VideoNotFoundException extends DomainException {
 
 export class VideoAccessDeniedException extends DomainException {
   constructor() {
-    super(
-      'VIDEO_ACCESS_DENIED',
-      403,
-      'The video belongs to another channel',
-    );
+    super('VIDEO_ACCESS_DENIED', 403, 'The video belongs to another channel');
   }
 }
 

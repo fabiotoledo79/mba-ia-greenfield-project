@@ -8,13 +8,7 @@ import { createTestDataSource } from '../test/create-test-data-source';
 import { Channel } from './entities/channel.entity';
 import { ChannelsModule } from './channels.module';
 
-const ALL_ENTITIES = [
-  User,
-  Channel,
-  RefreshToken,
-  VerificationToken,
-  Video,
-];
+const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('ChannelsModule', () => {
   it('should compile with TypeOrmModule.forFeature([Channel]) and ChannelsService', async () => {

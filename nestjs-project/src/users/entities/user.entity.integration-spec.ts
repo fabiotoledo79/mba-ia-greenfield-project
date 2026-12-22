@@ -9,13 +9,7 @@ import { Channel } from '../../channels/entities/channel.entity';
 import { Video } from '../../videos/entities/video.entity';
 import { User } from './user.entity';
 
-const ALL_ENTITIES = [
-  User,
-  Channel,
-  RefreshToken,
-  VerificationToken,
-  Video,
-];
+const ALL_ENTITIES = [User, Channel, RefreshToken, VerificationToken, Video];
 
 describe('User entity (integration)', () => {
   let dataSource: DataSource;

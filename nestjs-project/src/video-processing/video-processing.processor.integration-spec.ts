@@ -1,7 +1,4 @@
-import {
-  getQueueToken,
-  getSharedConfigToken,
-} from '@nestjs/bullmq';
+import { getQueueToken, getSharedConfigToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';

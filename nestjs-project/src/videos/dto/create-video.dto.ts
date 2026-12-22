@@ -8,10 +8,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import {
-  VIDEO_CONTENT_TYPE_PATTERN,
-  VIDEO_UPLOAD,
-} from '../videos.constants';
+import { VIDEO_CONTENT_TYPE_PATTERN, VIDEO_UPLOAD } from '../videos.constants';
 
 export class CreateVideoDto {
   /** Video title shown to viewers. */
