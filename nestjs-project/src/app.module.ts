@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigType } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -11,6 +12,7 @@ import mailConfig from './config/mail.config';
 import queueConfig from './config/queue.config';
 import storageConfig from './config/storage.config';
 import swaggerConfig from './config/swagger.config';
+import { bullmqProducerOptions } from './config/bullmq-options.factory';
 import { envValidationSchema } from './config/env.validation';
 import { VideosModule } from './videos/videos.module';
 
@@ -43,6 +45,10 @@ import { VideosModule } from './videos/videos.module';
         autoLoadEntities: true,
         synchronize: false,
       }),
+    }),
+    BullModule.forRootAsync({
+      inject: [queueConfig.KEY],
+      useFactory: bullmqProducerOptions,
     }),
     AuthModule,
     VideosModule,

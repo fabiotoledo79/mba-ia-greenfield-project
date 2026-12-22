@@ -1,22 +1,37 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
+import { InjectQueue } from '@nestjs/bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isUniqueViolationOn } from '../common/database/pg-errors';
 import {
   ChannelNotFoundException,
   InvalidPartNumberException,
+  UploadIncompleteException,
+  UploadSizeMismatchException,
   VideoAccessDeniedException,
   VideoNotFoundException,
   VideoUploadNotInProgressException,
 } from '../common/exceptions/domain.exception';
 import storageConfig from '../config/storage.config';
-import { StorageService } from '../storage/storage.service';
+import { MultipartUploadRejectedError } from '../storage/storage.errors';
+import {
+  NO_SUCH_UPLOAD,
+  StorageService,
+  type CompletedPart,
+} from '../storage/storage.service';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
 import { generateVideoSlug } from './slug.util';
+import {
+  PROCESS_VIDEO_JOB,
+  PROCESS_VIDEO_JOB_OPTIONS,
+  VIDEO_PROCESSING_QUEUE,
+  type ProcessVideoJobData,
+} from './video-processing.constants';
 import {
   MAX_SLUG_ATTEMPTS,
   VIDEO_STORAGE_KEYS,
@@ -38,6 +53,8 @@ export class VideosService {
     private readonly storageService: StorageService,
     @Inject(storageConfig.KEY)
     private readonly storage: ConfigType<typeof storageConfig>,
+    @InjectQueue(VIDEO_PROCESSING_QUEUE)
+    private readonly processingQueue: Queue<ProcessVideoJobData>,
   ) {}
 
   /**
@@ -107,6 +124,92 @@ export class VideosService {
       })),
     );
     return { parts, expiresIn: this.storage.uploadPartUrlExpirationSeconds };
+  }
+
+  /**
+   * Completes the multipart upload, checks the stored size, moves the video to
+   * `processing` and enqueues `process-video`. The job is only published after
+   * the status change is committed; if publishing fails the video goes back to
+   * `draft` so the client can retry the completion.
+   */
+  async completeUpload(
+    userId: string,
+    videoId: string,
+    parts: CompletedPart[],
+  ): Promise<VideoSummary> {
+    const video = await this.findOwnedDraft(userId, videoId);
+    const uploadId = video.upload_id as string;
+
+    await this.completeStoredUpload(video, uploadId, parts);
+    await this.assertStoredSize(video);
+
+    const moved = await this.videoRepository.update(
+      { id: video.id, status: VideoStatus.DRAFT },
+      { status: VideoStatus.PROCESSING, upload_id: null },
+    );
+    if (!moved.affected) {
+      throw new VideoUploadNotInProgressException();
+    }
+
+    try {
+      await this.processingQueue.add(
+        PROCESS_VIDEO_JOB,
+        { videoId: video.id },
+        { ...PROCESS_VIDEO_JOB_OPTIONS, jobId: video.id },
+      );
+    } catch (err) {
+      await this.videoRepository.update(video.id, {
+        status: VideoStatus.DRAFT,
+        upload_id: uploadId,
+      });
+      throw err;
+    }
+
+    return this.toSummary({ ...video, status: VideoStatus.PROCESSING });
+  }
+
+  private async completeStoredUpload(
+    video: Video,
+    uploadId: string,
+    parts: CompletedPart[],
+  ): Promise<void> {
+    try {
+      await this.storageService.completeMultipartUpload(
+        video.storage_key,
+        uploadId,
+        parts,
+      );
+    } catch (err) {
+      if (!(err instanceof MultipartUploadRejectedError)) throw err;
+      // A retry after a failed enqueue: the upload was already assembled.
+      const alreadyAssembled =
+        err.code === NO_SUCH_UPLOAD &&
+        (await this.storageService.findObjectSize(video.storage_key)) !== null;
+      if (!alreadyAssembled) {
+        throw new UploadIncompleteException();
+      }
+    }
+  }
+
+  private async assertStoredSize(video: Video): Promise<void> {
+    const size = await this.storageService.findObjectSize(video.storage_key);
+    if (size === null) {
+      throw new UploadIncompleteException();
+    }
+    if (
+      size === video.file_size_bytes &&
+      size <= VIDEO_UPLOAD.MAX_FILE_SIZE_BYTES
+    ) {
+      return;
+    }
+
+    await this.storageService.deleteObject(video.storage_key);
+    await this.videoRepository.update(video.id, {
+      status: VideoStatus.FAILED,
+      upload_id: null,
+      failure_reason: `Uploaded file has ${size} bytes but ${video.file_size_bytes} bytes were declared`,
+    });
+    throw new UploadSizeMismatchException();
   }
 
   private async findOwnedDraft(userId: string, videoId: string): Promise<Video> {

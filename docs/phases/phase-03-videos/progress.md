@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/12 completed
+**SIs:** 8/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -54,9 +54,14 @@
   - `VideosService` injects `storageConfig` to report `expiresIn` (`UPLOAD_PART_URL_EXPIRATION_SECONDS`).
 
 ### SI-03.8 — Conclusão do upload e enfileiramento do processamento (POST /videos/:id/upload-completion)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 33 passing in SI files (`videos.service.integration-spec.ts` 13, `videos.service.spec.ts` 2, `videos.module.spec.ts` 1, `test/videos.e2e-spec.ts` 18 incl. 6 new); real MinIO + Redis
+- **Observations:** 
+  - Replaced `@nestjs/bullmq@12.0.2` (the version in the decisions doc/library-refs) with `@nestjs/bullmq@^11.0.5`: 12.x is published as ESM-only (`\"type\": \"module\"`), and Jest in this CommonJS project fails to parse it (`SyntaxError: Unexpected token 'export'`). 11.0.5 supports Nest 11 and `bullmq ^6`, with the same API (`BullModule`, `@InjectQueue`, `@Processor`, `WorkerHost`, `getQueueToken`).
+  - Created `src/config/bullmq-options.factory.ts` here (the plan lists it in SI-03.10) because `AppModule` needs it for `BullModule.forRootAsync`. Producer options keep ioredis defaults (fail fast); worker options set `maxRetriesPerRequest: null`.
+  - Retrying a completion after an enqueue failure: the status goes back to `draft` with the original `upload_id`. On retry the storage answers `NoSuchUpload` (the upload was already assembled); `completeUpload` accepts that when the object exists, then re-checks the size. Covered by an integration test.
+  - Storage errors are mapped inside `src/storage` (`MultipartUploadRejectedError`, `findObjectSize`), so `VideosService` doesn't depend on AWS SDK error types.
+  - Tests use the BullMQ key prefix `bull-test` (`src/test/queue-test-config.ts`; e2e overrides `getSharedConfigToken()`), so the `video-worker` container (default prefix `bull`) never picks up test jobs.
 
 ### SI-03.9 — Extração de metadados e thumbnail com FFmpeg
 - **Status:** pending

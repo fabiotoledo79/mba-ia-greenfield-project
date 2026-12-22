@@ -16,6 +16,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import storageConfig from '../config/storage.config';
+import { MultipartUploadRejectedError } from './storage.errors';
 
 export interface CompletedPart {
   partNumber: number;
@@ -31,6 +32,7 @@ export interface PresignGetObjectOptions {
 }
 
 const HTTP_NOT_FOUND = 404;
+export const NO_SUCH_UPLOAD = 'NoSuchUpload';
 
 /**
  * Single entry point to the object storage (S3 API; MinIO in development).
@@ -118,23 +120,44 @@ export class StorageService implements OnModuleInit {
     );
   }
 
+  /** @throws MultipartUploadRejectedError when the storage refuses the parts or the upload id (4xx). */
   async completeMultipartUpload(
     key: string,
     uploadId: string,
     parts: CompletedPart[],
   ): Promise<void> {
-    await this.internalClient.send(
-      new CompleteMultipartUploadCommand({
-        Bucket: this.bucket,
-        Key: key,
-        UploadId: uploadId,
-        MultipartUpload: {
-          Parts: [...parts]
-            .sort((a, b) => a.partNumber - b.partNumber)
-            .map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })),
-        },
-      }),
-    );
+    try {
+      await this.internalClient.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          MultipartUpload: {
+            Parts: [...parts]
+              .sort((a, b) => a.partNumber - b.partNumber)
+              .map((part) => ({
+                PartNumber: part.partNumber,
+                ETag: part.etag,
+              })),
+          },
+        }),
+      );
+    } catch (err) {
+      if (this.isClientError(err)) {
+        throw new MultipartUploadRejectedError(err.name, err.message);
+      }
+      throw err;
+    }
+  }
+
+  /** Size in bytes, or `null` when the object does not exist. */
+  async findObjectSize(key: string): Promise<number | null> {
+    try {
+      return await this.getObjectSize(key);
+    } catch (err) {
+      if (this.isNotFound(err)) return null;
+      throw err;
+    }
   }
 
   async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
@@ -190,6 +213,12 @@ export class StorageService implements OnModuleInit {
       }),
       { expiresIn: options.expiresIn },
     );
+  }
+
+  private isClientError(err: unknown): err is S3ServiceException {
+    const status =
+      err instanceof S3ServiceException ? err.$metadata.httpStatusCode : 0;
+    return status !== undefined && status >= 400 && status < 500;
   }
 
   private isNotFound(err: unknown): boolean {

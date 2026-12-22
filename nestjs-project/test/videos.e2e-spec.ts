@@ -1,20 +1,24 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { getQueueToken, getSharedConfigToken } from '@nestjs/bullmq';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import type { Queue } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { cleanAllTables } from '../src/test/create-test-data-source';
+import { queueTestOptions } from '../src/test/queue-test-config';
 import {
   createChannelOwner,
   createUserWithoutChannel,
   type ChannelOwner,
 } from '../src/test/videos-test-fixtures';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
+import { VIDEO_PROCESSING_QUEUE } from '../src/videos/video-processing.constants';
 
 const MIB = 1024 * 1024;
 const TEN_GIB = 10 * 1024 * MIB;
@@ -26,6 +30,7 @@ describe('Videos (e2e)', () => {
   let jwtService: JwtService;
   let owner: ChannelOwner;
   let ownerToken: string;
+  let queue: Queue;
 
   beforeAll(async () => {
     // Tests run inside the Compose network: sign URLs for the internal MinIO host.
@@ -33,7 +38,11 @@ describe('Videos (e2e)', () => {
 
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // Keep test jobs away from the running video-worker (separate Redis key prefix).
+      .overrideProvider(getSharedConfigToken())
+      .useValue(queueTestOptions())
+      .compile();
 
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
@@ -52,6 +61,7 @@ describe('Videos (e2e)', () => {
     dataSource = moduleFixture.get(DataSource);
     videoRepository = dataSource.getRepository(Video);
     jwtService = moduleFixture.get(JwtService);
+    queue = moduleFixture.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
   });
 
   afterAll(async () => {
@@ -60,6 +70,7 @@ describe('Videos (e2e)', () => {
 
   beforeEach(async () => {
     await cleanAllTables(dataSource);
+    await queue.obliterate({ force: true });
     owner = await createChannelOwner(dataSource);
     ownerToken = tokenFor(owner.user.id, owner.user.email);
   });
@@ -228,6 +239,118 @@ describe('Videos (e2e)', () => {
 
       expect(response.status).toBe(400);
       expect(response.body.error).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  describe('POST /videos/:id/upload-completion', () => {
+    const FILE_SIZE = 2048;
+
+    async function uploadFile(
+      bytes = FILE_SIZE,
+      declared = FILE_SIZE,
+    ): Promise<{ id: string; parts: { partNumber: number; etag: string }[] }> {
+      const draft = (
+        await createDraft(ownerToken, { ...validBody, fileSize: declared })
+      ).body;
+      const signed = await request(app.getHttpServer())
+        .post(`/videos/${draft.id}/upload-parts`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ partNumbers: [1] });
+      const put = await fetch(signed.body.parts[0].url, {
+        method: 'PUT',
+        body: new Uint8Array(bytes),
+      });
+      return {
+        id: draft.id,
+        parts: [{ partNumber: 1, etag: put.headers.get('etag') as string }],
+      };
+    }
+
+    async function complete(
+      videoId: string,
+      body: Record<string, unknown>,
+    ): Promise<request.Response> {
+      return request(app.getHttpServer())
+        .post(`/videos/${videoId}/upload-completion`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send(body);
+    }
+
+    it('should complete the upload, set processing and enqueue process-video', async () => {
+      const { id, parts } = await uploadFile();
+
+      const response = await complete(id, { parts });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        id,
+        slug: expect.any(String),
+        title: 'My trip',
+        status: 'processing',
+      });
+      const video = await videoRepository.findOneByOrFail({ id });
+      expect(video.status).toBe(VideoStatus.PROCESSING);
+      const job = await queue.getJob(id);
+      expect(job?.name).toBe('process-video');
+      expect(job?.data).toEqual({ videoId: id });
+    });
+
+    it('should return 409 VIDEO_UPLOAD_NOT_IN_PROGRESS on a repeated completion', async () => {
+      const { id, parts } = await uploadFile();
+      await complete(id, { parts });
+
+      const response = await complete(id, { parts });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe('VIDEO_UPLOAD_NOT_IN_PROGRESS');
+      expect(await queue.getJobCountByTypes('waiting', 'delayed')).toBe(1);
+    });
+
+    it('should return 400 UPLOAD_SIZE_MISMATCH and mark the video failed when sizes differ', async () => {
+      const { id, parts } = await uploadFile(FILE_SIZE, FILE_SIZE * 2);
+
+      const response = await complete(id, { parts });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('UPLOAD_SIZE_MISMATCH');
+      const video = await videoRepository.findOneByOrFail({ id });
+      expect(video.status).toBe(VideoStatus.FAILED);
+      expect(video.failure_reason).toEqual(expect.any(String));
+    });
+
+    it('should return 400 UPLOAD_INCOMPLETE for an invalid ETag and keep the draft', async () => {
+      const { id } = await uploadFile();
+
+      const response = await complete(id, {
+        parts: [{ partNumber: 1, etag: '"00000000000000000000000000000000"' }],
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('UPLOAD_INCOMPLETE');
+      const video = await videoRepository.findOneByOrFail({ id });
+      expect(video.status).toBe(VideoStatus.DRAFT);
+    });
+
+    it('should return 400 VALIDATION_ERROR for parts without etag', async () => {
+      const { id } = await uploadFile();
+
+      const response = await complete(id, { parts: [{ partNumber: 1 }] });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('VALIDATION_ERROR');
+    });
+
+    it('should return 403 VIDEO_ACCESS_DENIED for another user', async () => {
+      const { id, parts } = await uploadFile();
+      const other = await createChannelOwner(dataSource);
+
+      const response = await request(app.getHttpServer())
+        .post(`/videos/${id}/upload-completion`)
+        .set('Authorization', `Bearer ${tokenFor(other.user.id, other.user.email)}`)
+        .send({ parts });
+
+      expect(response.status).toBe(403);
+      expect(response.body.error).toBe('VIDEO_ACCESS_DENIED');
     });
   });
 });

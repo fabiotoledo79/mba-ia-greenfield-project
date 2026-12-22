@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
+import type { Queue } from 'bullmq';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -9,6 +11,8 @@ import { Channel } from '../channels/entities/channel.entity';
 import {
   ChannelNotFoundException,
   InvalidPartNumberException,
+  UploadIncompleteException,
+  UploadSizeMismatchException,
   VideoAccessDeniedException,
   VideoNotFoundException,
   VideoUploadNotInProgressException,
@@ -20,6 +24,7 @@ import {
   cleanAllTables,
   createTestDataSource,
 } from '../test/create-test-data-source';
+import { queueTestOptions } from '../test/queue-test-config';
 import { storageTestConfig } from '../test/storage-test-config';
 import {
   createChannelOwner,
@@ -30,6 +35,7 @@ import { User } from '../users/entities/user.entity';
 import type { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
 import * as slugUtil from './slug.util';
+import { VIDEO_PROCESSING_QUEUE } from './video-processing.constants';
 import { VideosModule } from './videos.module';
 import { VideosService } from './videos.service';
 
@@ -43,6 +49,7 @@ describe('VideosService (integration)', () => {
   let dataSource: DataSource;
   let videoRepository: Repository<Video>;
   let owner: ChannelOwner;
+  let queue: Queue;
 
   const dto = (overrides: Partial<CreateVideoDto> = {}): CreateVideoDto => ({
     title: 'Launch day',
@@ -60,6 +67,7 @@ describe('VideosService (integration)', () => {
           load: [queueConfig, storageConfig],
         }),
         TypeOrmModule.forRoot(createTestDataSource(ALL_ENTITIES).options),
+        BullModule.forRoot(queueTestOptions()),
         VideosModule,
       ],
     })
@@ -72,6 +80,7 @@ describe('VideosService (integration)', () => {
     storage = module.get(StorageService);
     dataSource = module.get(DataSource);
     videoRepository = dataSource.getRepository(Video);
+    queue = module.get<Queue>(getQueueToken(VIDEO_PROCESSING_QUEUE));
   });
 
   afterAll(async () => {
@@ -81,6 +90,7 @@ describe('VideosService (integration)', () => {
   beforeEach(async () => {
     jest.restoreAllMocks();
     await cleanAllTables(dataSource);
+    await queue.obliterate({ force: true });
     owner = await createChannelOwner(dataSource);
   });
 
@@ -200,6 +210,111 @@ describe('VideosService (integration)', () => {
       await expect(
         service.signUploadParts(owner.user.id, created.id, [1]),
       ).rejects.toBeInstanceOf(VideoUploadNotInProgressException);
+    });
+  });
+
+  describe('completeUpload', () => {
+    const FILE_SIZE = 1024;
+
+    async function uploadDraft(bytes = FILE_SIZE, declared = FILE_SIZE) {
+      const created = await service.createDraft(
+        owner.user.id,
+        dto({ fileSize: declared }),
+      );
+      const signed = await service.signUploadParts(
+        owner.user.id,
+        created.id,
+        [1],
+      );
+      const put = await fetch(signed.parts[0].url, {
+        method: 'PUT',
+        body: new Uint8Array(bytes),
+      });
+      const etag = put.headers.get('etag') as string;
+      return { created, parts: [{ partNumber: 1, etag }] };
+    }
+
+    it('should move the video to processing and enqueue process-video with jobId = videoId', async () => {
+      const { created, parts } = await uploadDraft();
+
+      const result = await service.completeUpload(
+        owner.user.id,
+        created.id,
+        parts,
+      );
+
+      expect(result.status).toBe(VideoStatus.PROCESSING);
+      const video = await videoRepository.findOneByOrFail({ id: created.id });
+      expect(video.status).toBe(VideoStatus.PROCESSING);
+      expect(video.upload_id).toBeNull();
+      expect(await storage.getObjectSize(video.storage_key)).toBe(FILE_SIZE);
+      const job = await queue.getJob(created.id);
+      expect(job?.name).toBe('process-video');
+      expect(job?.data).toEqual({ videoId: created.id });
+      expect(job?.opts.attempts).toBe(3);
+      expect(job?.opts.backoff).toEqual({ type: 'exponential', delay: 1000 });
+    });
+
+    it('should reject a second completion without enqueueing a second job', async () => {
+      const { created, parts } = await uploadDraft();
+      await service.completeUpload(owner.user.id, created.id, parts);
+
+      await expect(
+        service.completeUpload(owner.user.id, created.id, parts),
+      ).rejects.toBeInstanceOf(VideoUploadNotInProgressException);
+      expect(await queue.getJobCountByTypes('waiting', 'delayed')).toBe(1);
+    });
+
+    it('should mark the video failed and delete the object when the stored size differs from the declared one', async () => {
+      const { created, parts } = await uploadDraft(FILE_SIZE, FILE_SIZE * 2);
+
+      await expect(
+        service.completeUpload(owner.user.id, created.id, parts),
+      ).rejects.toBeInstanceOf(UploadSizeMismatchException);
+
+      const video = await videoRepository.findOneByOrFail({ id: created.id });
+      expect(video.status).toBe(VideoStatus.FAILED);
+      expect(video.failure_reason).toEqual(expect.any(String));
+      expect(await storage.findObjectSize(video.storage_key)).toBeNull();
+      expect(await queue.getJob(created.id)).toBeUndefined();
+    });
+
+    it('should throw UploadIncompleteException and keep the draft for an invalid ETag', async () => {
+      const { created } = await uploadDraft();
+
+      await expect(
+        service.completeUpload(owner.user.id, created.id, [
+          { partNumber: 1, etag: '"00000000000000000000000000000000"' },
+        ]),
+      ).rejects.toBeInstanceOf(UploadIncompleteException);
+
+      const video = await videoRepository.findOneByOrFail({ id: created.id });
+      expect(video.status).toBe(VideoStatus.DRAFT);
+    });
+
+    it('should revert to draft when enqueueing fails and accept a retried completion', async () => {
+      const { created, parts } = await uploadDraft();
+      jest
+        .spyOn(queue, 'add')
+        .mockRejectedValueOnce(new Error('Redis unavailable'));
+
+      await expect(
+        service.completeUpload(owner.user.id, created.id, parts),
+      ).rejects.toThrow('Redis unavailable');
+      const reverted = await videoRepository.findOneByOrFail({
+        id: created.id,
+      });
+      expect(reverted.status).toBe(VideoStatus.DRAFT);
+      expect(reverted.upload_id).toEqual(expect.any(String));
+
+      const retried = await service.completeUpload(
+        owner.user.id,
+        created.id,
+        parts,
+      );
+
+      expect(retried.status).toBe(VideoStatus.PROCESSING);
+      expect(await queue.getJob(created.id)).toBeDefined();
     });
   });
 });

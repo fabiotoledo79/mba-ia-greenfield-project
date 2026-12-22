@@ -18,11 +18,16 @@ import { SkipThrottle } from '@nestjs/throttler';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
+import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { SignUploadPartsDto } from './dto/sign-upload-parts.dto';
 import { VideoStatus } from './entities/video.entity';
 import { VideosService } from './videos.service';
-import type { CreatedVideo, SignedUploadParts } from './videos.types';
+import type {
+  CreatedVideo,
+  SignedUploadParts,
+  VideoSummary,
+} from './videos.types';
 
 const VIDEO_SUMMARY_PROPERTIES = {
   id: { type: 'string', format: 'uuid' },
@@ -147,5 +152,54 @@ export class VideosController {
     @Body() dto: SignUploadPartsDto,
   ): Promise<SignedUploadParts> {
     return this.videosService.signUploadParts(user.sub, id, dto.partNumbers);
+  }
+
+  @Post(':id/upload-completion')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Complete the upload and start processing',
+    description:
+      'Completes the multipart upload in the object storage, checks the stored size against the declared one, ' +
+      'moves the video to `processing` and enqueues the background processing job (metadata + thumbnail).',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Upload completed; video is processing',
+    schema: { properties: VIDEO_SUMMARY_PROPERTIES },
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Validation failed, the storage rejected the parts (UPLOAD_INCOMPLETE) or the stored size differs from the declared one (UPLOAD_SIZE_MISMATCH)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel (VIDEO_ACCESS_DENIED)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found (VIDEO_NOT_FOUND)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'The video is not in draft / upload in progress (VIDEO_UPLOAD_NOT_IN_PROGRESS)',
+    schema: ERROR_SCHEMA,
+  })
+  async completeUpload(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CompleteUploadDto,
+  ): Promise<VideoSummary> {
+    return this.videosService.completeUpload(user.sub, id, dto.parts);
   }
 }
