@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/12 completed
+**SIs:** 6/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -40,9 +40,12 @@
 - **Observations:** none
 
 ### SI-03.6 — Pré-cadastro do vídeo como rascunho (POST /videos)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 26 passing (`videos.module.spec.ts` 1, `videos.service.integration-spec.ts` 3, `channels.service.integration-spec.ts` +2 new (8 total), `test/videos.e2e-spec.ts` 6)
+- **Observations:** 
+  - Order inside `createDraft`: the multipart upload is opened first and the row is inserted once with `upload_id` set; if the insert fails, the multipart upload is aborted. Same outcome as the plan's "persist draft, then create multipart and store upload_id", without ever leaving a draft that lacks `upload_id`.
+  - Added `src/common/database/pg-errors.ts` (`isUniqueViolationOn`) for the slug retry. Out of scope: `ChannelsService` keeps its private copy of the same check; suggested follow-up: reuse the shared helper there.
+  - Added test fixtures `src/test/videos-test-fixtures.ts` (channel owner / user without channel). E2E tokens are signed with the app's `JwtService`, the same signer the guard verifies.
 
 ### SI-03.7 — Assinatura sob demanda das URLs de partes (POST /videos/:id/upload-parts)
 - **Status:** pending
