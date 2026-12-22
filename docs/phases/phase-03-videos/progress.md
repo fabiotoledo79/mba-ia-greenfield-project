@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 11/12 completed
+**SIs:** 12/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -89,6 +89,9 @@
   - Added `deleteStoredVideoObjects` (`src/test/video-processing-fixtures.ts`): video specs now delete each video's original/thumbnail from MinIO before wiping tables, so test runs don't pile objects up in the dev bucket.
 
 ### SI-03.12 — Contrato OpenAPI e documentação do módulo de vídeos
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 11 passing (`openapi-export.integration-spec.ts`, 2 new: the five `videos` operations with tag/summary; stream/download public with `302`, `POST /videos` protected)
+- **Observations:** 
+  - Regenerated `nestjs-project/openapi.json` (+5 `/videos` paths, `CreateVideoDto`/`SignUploadPartsDto`/`CompleteUploadDto` schemas).
+  - Out of scope (pre-existing): `npm run openapi:export` runs through ts-node, where the `@nestjs/swagger` CLI plugin's AST transformer doesn't run (`src/metadata.ts` is a stub), so request DTO schemas are exported with empty `properties`. This already applied to every auth DTO in the committed `openapi.json` before this phase. Suggested follow-up: generate plugin metadata (`PluginMetadataGenerator`) or export from the `nest build` output.
+  - Updated the root `CLAUDE.md` (Message Queue = Redis + BullMQ; new "Videos (Phase 03)" section) and `nestjs-project/CLAUDE.md` (services `video-worker`/`redis`/`minio`, readiness checks, `start:worker`, FFmpeg in the image, test isolation for MinIO/Redis).

@@ -23,8 +23,19 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
 - **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Message Queue** (Redis + BullMQ) → video processing job queue
 - **Email Service** (SMTP) → account confirmation and password recovery
+
+## Videos (Phase 03 — upload and processing)
+
+Plan and decisions: `docs/phases/phase-03-videos/` and `docs/decisions/technical-decisions-phase-03-videos.md`.
+
+- **Modules:** `src/videos/` (entity `Video`, `VideosService`, `VideosController`), `src/storage/` (`StorageService`, S3 API over MinIO), `src/video-processing/` (`WorkerModule`, `VideoProcessingProcessor`, `VideoProcessingService`, `FfmpegService`) with entrypoint `src/worker.ts`.
+- **Upload (bytes never pass through the API):** `POST /videos` pre-registers the video as `draft` and opens an S3 multipart upload (max 10 GiB, 100 MiB parts) → `POST /videos/:id/upload-parts` signs `PUT` URLs on demand (1 h) → the client uploads each part straight to the storage → `POST /videos/:id/upload-completion` completes the upload, checks the size, sets `processing` and enqueues `process-video`.
+- **Processing:** queue `video-processing`, job `process-video` with `{ videoId }`, `jobId = videoId`, 3 attempts with exponential backoff. The `video-worker` container runs `ffprobe`/`ffmpeg` against a presigned URL, stores `duration_seconds` + `metadata` + `videos/{id}/thumbnail.jpg`, and sets `ready`. A non-video file fails immediately; other errors retry and set `failed` (with `failure_reason`) on the last attempt.
+- **Lifecycle (`videos.status`, processing only):** `draft → processing → ready | failed`.
+- **Unique URL and playback:** each video has an 11-char base62 `slug`. `GET /videos/:slug/stream` and `GET /videos/:slug/download` are `@Public()`, resolve only `ready` videos (otherwise `404 VIDEO_NOT_FOUND`) and answer `302` to a presigned URL (6 h). The storage serves range requests (`206`). A BFF must call them with `redirect: 'manual'` and relay `Location`.
+- **Storage endpoints:** `S3_ENDPOINT` (`http://minio:9000`, used inside the Compose network) and `S3_PUBLIC_ENDPOINT` (host-reachable, used only to sign URLs handed to clients). SigV4 signs the host, so tests running in the container sign with the internal endpoint.
 
 ## Docker Networking
 
