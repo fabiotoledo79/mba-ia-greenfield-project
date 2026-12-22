@@ -1,0 +1,69 @@
+# phase-03-videos — Progress
+
+**Status:** in_progress
+**SIs:** 2/12 completed
+
+### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
+- **Status:** completed
+- **Tests:** no tests
+- **Observations:** 
+  - Installed `ioredis@^5.11.1` instead of the 6.x candidate listed in the decisions doc: `typeorm@0.3.28` declares the optional peer `ioredis@^5.0.4` (ERESOLVE with 6.x), and BullMQ 6 accepts `ioredis >=5.0.0`; TD-01 names `ioredis` without pinning a version.
+  - The `minio` healthcheck uses bash `/dev/tcp` + `read` because the Chainguard image ships neither curl nor grep.
+  - Verified: all services healthy; `ffprobe`/`ffmpeg` 5.1.9 in `nestjs-api`; Redis `appendonly yes`.
+
+### SI-03.2 — Namespaces de configuração de storage e fila
+- **Status:** completed
+- **Tests:** 8 passing (`src/config/env.validation.integration-spec.ts`)
+- **Observations:** 
+  - `compose.yaml` passes `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` to `minio` by interpolating `S3_ACCESS_KEY`/`S3_SECRET_KEY` from `.env`.
+  - Out of scope (pre-existing): `.env.example` still carries the unquoted `MAIL_FROM="StreamTube" <noreply@streamtube.com>`, which breaks `docker compose` parsing when the file is copied to `.env` (see `nestjs-project/CLAUDE.md` → Environment File Conventions). Suggested follow-up: quote that value.
+
+### SI-03.3 — Módulo de storage (S3/MinIO)
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.4 — Entidade Video e migration CreateVideos
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.5 — Geração de slug e exceções de domínio de vídeos
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.6 — Pré-cadastro do vídeo como rascunho (POST /videos)
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.7 — Assinatura sob demanda das URLs de partes (POST /videos/:id/upload-parts)
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.8 — Conclusão do upload e enfileiramento do processamento (POST /videos/:id/upload-completion)
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.9 — Extração de metadados e thumbnail com FFmpeg
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.10 — Video worker: consumo da fila e transição para ready/failed
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.11 — Streaming e download (GET /videos/:slug/stream e /download)
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
+
+### SI-03.12 — Contrato OpenAPI e documentação do módulo de vídeos
+- **Status:** pending
+- **Tests:** pending
+- **Observations:** none
