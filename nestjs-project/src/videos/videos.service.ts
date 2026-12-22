@@ -1,10 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { ChannelsService } from '../channels/channels.service';
 import { isUniqueViolationOn } from '../common/database/pg-errors';
-import { ChannelNotFoundException } from '../common/exceptions/domain.exception';
+import {
+  ChannelNotFoundException,
+  InvalidPartNumberException,
+  VideoAccessDeniedException,
+  VideoNotFoundException,
+  VideoUploadNotInProgressException,
+} from '../common/exceptions/domain.exception';
+import storageConfig from '../config/storage.config';
 import { StorageService } from '../storage/storage.service';
 import { CreateVideoDto } from './dto/create-video.dto';
 import { Video, VideoStatus } from './entities/video.entity';
@@ -14,7 +22,11 @@ import {
   VIDEO_STORAGE_KEYS,
   VIDEO_UPLOAD,
 } from './videos.constants';
-import type { CreatedVideo, VideoSummary } from './videos.types';
+import type {
+  CreatedVideo,
+  SignedUploadParts,
+  VideoSummary,
+} from './videos.types';
 
 @Injectable()
 export class VideosService {
@@ -24,6 +36,8 @@ export class VideosService {
     private readonly dataSource: DataSource,
     private readonly channelsService: ChannelsService,
     private readonly storageService: StorageService,
+    @Inject(storageConfig.KEY)
+    private readonly storage: ConfigType<typeof storageConfig>,
   ) {}
 
   /**
@@ -68,6 +82,48 @@ export class VideosService {
         partCount: this.partCount(video),
       },
     };
+  }
+
+  /** Signs `UploadPart` URLs on demand, so a resumed upload can ask for fresh ones. */
+  async signUploadParts(
+    userId: string,
+    videoId: string,
+    partNumbers: number[],
+  ): Promise<SignedUploadParts> {
+    const video = await this.findOwnedDraft(userId, videoId);
+    const partCount = this.partCount(video);
+    if (partNumbers.some((partNumber) => partNumber > partCount)) {
+      throw new InvalidPartNumberException(partCount);
+    }
+
+    const parts = await Promise.all(
+      partNumbers.map(async (partNumber) => ({
+        partNumber,
+        url: await this.storageService.presignUploadPart(
+          video.storage_key,
+          video.upload_id as string,
+          partNumber,
+        ),
+      })),
+    );
+    return { parts, expiresIn: this.storage.uploadPartUrlExpirationSeconds };
+  }
+
+  private async findOwnedDraft(userId: string, videoId: string): Promise<Video> {
+    const video = await this.videoRepository.findOne({
+      where: { id: videoId },
+      relations: { channel: true },
+    });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+    if (video.channel.user_id !== userId) {
+      throw new VideoAccessDeniedException();
+    }
+    if (video.status !== VideoStatus.DRAFT || !video.upload_id) {
+      throw new VideoUploadNotInProgressException();
+    }
+    return video;
   }
 
   private partCount(video: Video): number {

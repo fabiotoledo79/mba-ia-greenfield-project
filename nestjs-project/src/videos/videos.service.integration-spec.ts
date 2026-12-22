@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -5,7 +6,13 @@ import { DataSource, Repository } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
 import { Channel } from '../channels/entities/channel.entity';
-import { ChannelNotFoundException } from '../common/exceptions/domain.exception';
+import {
+  ChannelNotFoundException,
+  InvalidPartNumberException,
+  VideoAccessDeniedException,
+  VideoNotFoundException,
+  VideoUploadNotInProgressException,
+} from '../common/exceptions/domain.exception';
 import queueConfig from '../config/queue.config';
 import storageConfig from '../config/storage.config';
 import { StorageService } from '../storage/storage.service';
@@ -138,6 +145,61 @@ describe('VideosService (integration)', () => {
         ChannelNotFoundException,
       );
       expect(await videoRepository.count()).toBe(0);
+    });
+  });
+
+  describe('signUploadParts', () => {
+    it('should return presigned part URLs that accept a direct PUT to the storage', async () => {
+      const created = await service.createDraft(owner.user.id, dto());
+
+      const signed = await service.signUploadParts(
+        owner.user.id,
+        created.id,
+        [1, 2],
+      );
+
+      expect(signed.expiresIn).toBe(3600);
+      expect(signed.parts.map((part) => part.partNumber)).toEqual([1, 2]);
+      const put = await fetch(signed.parts[0].url, {
+        method: 'PUT',
+        body: new Uint8Array(32),
+      });
+      expect(put.status).toBe(200);
+      expect(put.headers.get('etag')).toBeTruthy();
+    });
+
+    it('should reject a video owned by another user', async () => {
+      const created = await service.createDraft(owner.user.id, dto());
+      const other = await createChannelOwner(dataSource);
+
+      await expect(
+        service.signUploadParts(other.user.id, created.id, [1]),
+      ).rejects.toBeInstanceOf(VideoAccessDeniedException);
+    });
+
+    it('should reject an unknown video id', async () => {
+      await expect(
+        service.signUploadParts(owner.user.id, randomUUID(), [1]),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+
+    it('should reject a part number above the part count', async () => {
+      const created = await service.createDraft(owner.user.id, dto());
+
+      await expect(
+        service.signUploadParts(owner.user.id, created.id, [4]),
+      ).rejects.toBeInstanceOf(InvalidPartNumberException);
+    });
+
+    it('should reject a video that is no longer a draft', async () => {
+      const created = await service.createDraft(owner.user.id, dto());
+      await videoRepository.update(created.id, {
+        status: VideoStatus.PROCESSING,
+      });
+
+      await expect(
+        service.signUploadParts(owner.user.id, created.id, [1]),
+      ).rejects.toBeInstanceOf(VideoUploadNotInProgressException);
     });
   });
 });

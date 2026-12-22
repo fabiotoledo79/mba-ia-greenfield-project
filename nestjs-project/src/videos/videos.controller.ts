@@ -1,4 +1,12 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -11,9 +19,10 @@ import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
+import { SignUploadPartsDto } from './dto/sign-upload-parts.dto';
 import { VideoStatus } from './entities/video.entity';
 import { VideosService } from './videos.service';
-import type { CreatedVideo } from './videos.types';
+import type { CreatedVideo, SignedUploadParts } from './videos.types';
 
 const VIDEO_SUMMARY_PROPERTIES = {
   id: { type: 'string', format: 'uuid' },
@@ -75,5 +84,68 @@ export class VideosController {
     @Body() dto: CreateVideoDto,
   ): Promise<CreatedVideo> {
     return this.videosService.createDraft(user.sub, dto);
+  }
+
+  @Post(':id/upload-parts')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'Sign upload URLs for file parts',
+    description:
+      'Returns presigned `PUT` URLs (valid for 1 hour by default) for the requested parts of a draft video. ' +
+      'The client uploads each part directly to the object storage and keeps the returned `ETag` for the completion call.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Presigned part URLs',
+    schema: {
+      properties: {
+        parts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              partNumber: { type: 'integer', example: 1 },
+              url: { type: 'string', format: 'uri' },
+            },
+          },
+        },
+        expiresIn: { type: 'integer', example: 3600 },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Validation failed, or a part number exceeds the part count (INVALID_PART_NUMBER)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing or invalid access token',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 403,
+    description: 'The video belongs to another channel (VIDEO_ACCESS_DENIED)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found (VIDEO_NOT_FOUND)',
+    schema: ERROR_SCHEMA,
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'The video is not in draft / upload in progress (VIDEO_UPLOAD_NOT_IN_PROGRESS)',
+    schema: ERROR_SCHEMA,
+  })
+  async signUploadParts(
+    @CurrentUser() user: JwtPayload,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SignUploadPartsDto,
+  ): Promise<SignedUploadParts> {
+    return this.videosService.signUploadParts(user.sub, id, dto.partNumbers);
   }
 }

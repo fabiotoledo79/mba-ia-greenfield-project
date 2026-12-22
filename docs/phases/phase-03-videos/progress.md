@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/12 completed
+**SIs:** 7/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -48,9 +48,10 @@
   - Added test fixtures `src/test/videos-test-fixtures.ts` (channel owner / user without channel). E2E tokens are signed with the app's `JwtService`, the same signer the guard verifies.
 
 ### SI-03.7 — Assinatura sob demanda das URLs de partes (POST /videos/:id/upload-parts)
-- **Status:** pending
-- **Tests:** pending
-- **Observations:** none
+- **Status:** completed
+- **Tests:** 20 passing (`videos.service.integration-spec.ts` 8, `test/videos.e2e-spec.ts` 12)
+- **Observations:** 
+  - `VideosService` injects `storageConfig` to report `expiresIn` (`UPLOAD_PART_URL_EXPIRATION_SECONDS`).
 
 ### SI-03.8 — Conclusão do upload e enfileiramento do processamento (POST /videos/:id/upload-completion)
 - **Status:** pending

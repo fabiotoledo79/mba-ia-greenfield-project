@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -149,6 +150,84 @@ describe('Videos (e2e)', () => {
 
       expect(response.status).toBe(404);
       expect(response.body.error).toBe('CHANNEL_NOT_FOUND');
+    });
+  });
+
+  describe('POST /videos/:id/upload-parts', () => {
+    async function signParts(
+      videoId: string,
+      body: Record<string, unknown>,
+      token = ownerToken,
+    ): Promise<request.Response> {
+      return request(app.getHttpServer())
+        .post(`/videos/${videoId}/upload-parts`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body);
+    }
+
+    it('should return presigned URLs that accept a direct PUT and return an ETag', async () => {
+      const draft = (await createDraft()).body;
+
+      const response = await signParts(draft.id, { partNumbers: [1, 2] });
+
+      expect(response.status).toBe(200);
+      expect(response.body.expiresIn).toBe(3600);
+      expect(response.body.parts).toEqual([
+        { partNumber: 1, url: expect.any(String) },
+        { partNumber: 2, url: expect.any(String) },
+      ]);
+      const put = await fetch(response.body.parts[0].url, {
+        method: 'PUT',
+        body: new Uint8Array(64),
+      });
+      expect(put.status).toBe(200);
+      expect(put.headers.get('etag')).toBeTruthy();
+    });
+
+    it('should return 403 VIDEO_ACCESS_DENIED for another user', async () => {
+      const draft = (await createDraft()).body;
+      const other = await createChannelOwner(dataSource);
+
+      const response = await signParts(
+        draft.id,
+        { partNumbers: [1] },
+        tokenFor(other.user.id, other.user.email),
+      );
+
+      expect(response.status).toBe(403);
+      expect(response.body.error).toBe('VIDEO_ACCESS_DENIED');
+    });
+
+    it('should return 400 INVALID_PART_NUMBER above the part count', async () => {
+      const draft = (await createDraft()).body;
+
+      const response = await signParts(draft.id, { partNumbers: [4] });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('INVALID_PART_NUMBER');
+    });
+
+    it('should return 404 VIDEO_NOT_FOUND for an unknown id', async () => {
+      const response = await signParts(randomUUID(), { partNumbers: [1] });
+
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBe('VIDEO_NOT_FOUND');
+    });
+
+    it('should return 400 VALIDATION_ERROR for an empty partNumbers list', async () => {
+      const draft = (await createDraft()).body;
+
+      const response = await signParts(draft.id, { partNumbers: [] });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('VALIDATION_ERROR');
+    });
+
+    it('should return 400 VALIDATION_ERROR for a non-UUID id', async () => {
+      const response = await signParts('not-a-uuid', { partNumbers: [1] });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe('VALIDATION_ERROR');
     });
   });
 });

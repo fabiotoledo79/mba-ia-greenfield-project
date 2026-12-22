@@ -15,3 +15,13 @@ export interface UploadPlan {
 export interface CreatedVideo extends VideoSummary {
   upload: UploadPlan;
 }
+
+export interface SignedUploadPart {
+  partNumber: number;
+  url: string;
+}
+
+export interface SignedUploadParts {
+  parts: SignedUploadPart[];
+  expiresIn: number;
+}
