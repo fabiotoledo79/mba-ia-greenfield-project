@@ -1,12 +1,20 @@
 import { ArgumentsHost } from '@nestjs/common';
 import { DomainExceptionFilter } from './domain-exception.filter';
 import {
+  ChannelNotFoundException,
   EmailAlreadyExistsException,
   EmailNotConfirmedException,
   InvalidCredentialsException,
   InvalidTokenException,
   TokenExpiredException,
   TokenReuseDetectedException,
+  DomainException,
+  InvalidPartNumberException,
+  UploadIncompleteException,
+  UploadSizeMismatchException,
+  VideoAccessDeniedException,
+  VideoNotFoundException,
+  VideoUploadNotInProgressException,
 } from '../exceptions/domain.exception';
 
 describe('DomainExceptionFilter', () => {
@@ -96,6 +104,31 @@ describe('DomainExceptionFilter', () => {
       statusCode: 401,
       error: 'TOKEN_REUSE_DETECTED',
       message: expect.any(String),
+    });
+  });
+
+  describe('videos domain exceptions', () => {
+    it.each<[DomainException, number, string]>([
+      [new ChannelNotFoundException(), 404, 'CHANNEL_NOT_FOUND'],
+      [new VideoNotFoundException(), 404, 'VIDEO_NOT_FOUND'],
+      [new VideoAccessDeniedException(), 403, 'VIDEO_ACCESS_DENIED'],
+      [
+        new VideoUploadNotInProgressException(),
+        409,
+        'VIDEO_UPLOAD_NOT_IN_PROGRESS',
+      ],
+      [new InvalidPartNumberException(3), 400, 'INVALID_PART_NUMBER'],
+      [new UploadIncompleteException(), 400, 'UPLOAD_INCOMPLETE'],
+      [new UploadSizeMismatchException(), 400, 'UPLOAD_SIZE_MISMATCH'],
+    ])('maps %p to %i with %s', (exception, status, errorCode) => {
+      filter.catch(exception, mockHost);
+
+      expect(mockStatus).toHaveBeenCalledWith(status);
+      expect(mockJson).toHaveBeenCalledWith({
+        statusCode: status,
+        error: errorCode,
+        message: exception.message,
+      });
     });
   });
 });

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/12 completed
+**SIs:** 5/12 completed
 
 ### SI-03.1 — Infra: dependências, Redis, MinIO e FFmpeg no ambiente
 - **Status:** completed
@@ -35,8 +35,8 @@
   - Migration generated via CLI (`npm run migration:generate`) and formatted with Prettier; content unchanged.
 
 ### SI-03.5 — Geração de slug e exceções de domínio de vídeos
-- **Status:** pending
-- **Tests:** pending
+- **Status:** completed
+- **Tests:** 16 passing (`slug.util.spec.ts` 3, `domain-exception.filter.spec.ts` 13 incl. 7 new)
 - **Observations:** none
 
 ### SI-03.6 — Pré-cadastro do vídeo como rascunho (POST /videos)
